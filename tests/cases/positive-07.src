@@ -1,0 +1,1 @@
+while(k{3}<3){ print(k); print(k); k++; }

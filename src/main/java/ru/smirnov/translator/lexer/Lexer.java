@@ -1,7 +1,7 @@
 package ru.smirnov.translator.lexer;
 
-import org.springframework.stereotype.Component;
 import ru.smirnov.translator.TranslationException;
+import ru.smirnov.translator.TranslationLog;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -9,9 +9,13 @@ import java.util.List;
 import static ru.smirnov.translator.TranslationException.Kind.LEXICAL;
 import static ru.smirnov.translator.lexer.TokenType.*;
 
-@Component
 public class Lexer {
     public List<Token> tokenize(String source) {
+        return tokenize(source, TranslationLog.SILENT);
+    }
+
+    public List<Token> tokenize(String source, TranslationLog log) {
+        log.startLexer();
         List<Token> tokens = new ArrayList<>();
         int index = 0;
         int line = 1;
@@ -76,9 +80,12 @@ public class Lexer {
                 index++;
             }
             tokens.add(new Token(type, source.substring(start, index), line, column));
+            log.token(tokens.size(), tokens.getLast());
             column += index - start;
         }
         tokens.add(new Token(EOF, "", line, column));
+        log.token(tokens.size(), tokens.getLast());
+        log.finishLexer(tokens.size() - 1);
         return tokens;
     }
 

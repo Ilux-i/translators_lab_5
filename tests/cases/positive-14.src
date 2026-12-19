@@ -1,0 +1,1 @@
+while(i{0}!=j){ while(j<k){ print(j); j++; } i++; }

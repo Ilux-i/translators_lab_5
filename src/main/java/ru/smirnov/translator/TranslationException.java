@@ -16,10 +16,20 @@ public class TranslationException extends IllegalArgumentException {
     }
 
     private final Kind kind;
+    private final String reason;
 
     public TranslationException(Kind kind, int line, int column, String detail) {
+        this(kind, line, column, detail, detail);
+    }
+
+    public TranslationException(Kind kind, int line, int column, String detail, String reason) {
         super("%s (строка %d, столбец %d). %s".formatted(kind.label, line, column, detail));
         this.kind = kind;
+        this.reason = reason;
+    }
+
+    public String reason() {
+        return reason;
     }
 
     public int code() {

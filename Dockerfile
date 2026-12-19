@@ -1,13 +1,17 @@
-FROM maven:3.9-eclipse-temurin-21 AS tests
+FROM eclipse-temurin:21-jdk AS build
 WORKDIR /app
-COPY pom.xml .
-COPY src src
-COPY tests/cases tests/cases
-RUN mvn -B -ntp -Dmaven.repo.local=/app/.m2 package
-CMD ["mvn", "-o", "-B", "-ntp", "-Dmaven.repo.local=/app/.m2", "test"]
+COPY build.sh .
+COPY src/main src/main
+RUN sh build.sh
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
-COPY --from=tests /app/target/translator.jar .
+COPY --from=build /app/target/translator.jar target/translator.jar
 COPY tests/cases tests/cases
-ENTRYPOINT ["java", "-jar", "translator.jar"]
+
+FROM runtime AS tests
+COPY tests/expected.txt tests/run.sh tests/
+ENTRYPOINT ["sh", "tests/run.sh"]
+
+FROM runtime AS app
+ENTRYPOINT ["java", "-jar", "target/translator.jar"]

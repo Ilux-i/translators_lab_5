@@ -1,7 +1,7 @@
 package ru.smirnov.translator.parser;
 
-import org.springframework.stereotype.Component;
 import ru.smirnov.translator.TranslationException;
+import ru.smirnov.translator.TranslationLog;
 import ru.smirnov.translator.ast.Program;
 import ru.smirnov.translator.ast.Program.*;
 import ru.smirnov.translator.lexer.Token;
@@ -14,7 +14,6 @@ import java.util.Optional;
 import static ru.smirnov.translator.TranslationException.Kind.SYNTAX;
 import static ru.smirnov.translator.lexer.TokenType.*;
 
-@Component
 public class Parser {
     private final SlrTable table;
 
@@ -26,6 +25,11 @@ public class Parser {
     private record Body(ArrayDeque<Statement> statements) {}
 
     public Program parse(List<Token> tokens) {
+        return parse(tokens, TranslationLog.SILENT);
+    }
+
+    public Program parse(List<Token> tokens, TranslationLog log) {
+        log.startParser();
         var stack = new ArrayDeque<Frame>();
         stack.push(new Frame(0, null));
         int index = 0;
@@ -34,9 +38,11 @@ public class Parser {
             int state = stack.peek().state();
             String action = table.action(state, token.type());
             if (action == null) {
-                throw syntaxError(state, token);
+                log.parseError(state, token);
+                throw syntaxError(stack, token);
             }
             if (action.equals("acc")) {
+                log.accept(state, token);
                 return (Program) stack.peek().value();
             }
 
@@ -44,23 +50,27 @@ public class Parser {
             switch (action.charAt(0)) {
                 case 's' -> {
                     stack.push(new Frame(number, token));
+                    log.shift(state, token, number);
                     index++;
                 }
-                case 'r' -> reduce(stack, number);
+                case 'r' -> reduce(stack, number, token, log);
                 default -> throw new IllegalStateException("Неизвестное действие SLR " + action);
             }
         }
     }
 
-    private void reduce(ArrayDeque<Frame> stack, int number) {
+    private void reduce(ArrayDeque<Frame> stack, int number, Token lookahead, TranslationLog log) {
+        int state = stack.peek().state();
         SlrTable.Rule rule = table.rule(number);
         Object[] right = new Object[rule.length()];
         // Возвращаем символы правой части в исходный порядок. Для ε ничего не снимаем.
         for (int i = right.length - 1; i >= 0; i--) {
             right[i] = stack.pop().value();
         }
-        int next = table.goTo(stack.peek().state(), rule.left());
+        int base = stack.peek().state();
+        int next = table.goTo(base, rule.left());
         stack.push(new Frame(next, buildNode(number, right)));
+        log.reduce(state, lookahead, number, rule.left(), rule.right(), base, next);
     }
 
     // Номера продукций соответствуют grammar.txt. Скобки и разделители в AST не входят.
@@ -87,7 +97,8 @@ public class Parser {
         };
     }
 
-    private TranslationException syntaxError(int state, Token token) {
+    private TranslationException syntaxError(ArrayDeque<Frame> stack, Token token) {
+        int state = stack.peek().state();
         String detail;
         if (state == 16 && token.type() == RBRACE) {
             detail = "Тело цикла не может быть пустым.";
@@ -95,7 +106,25 @@ public class Parser {
             String actual = token.type() == EOF ? "получен конец ввода" : "получено '" + token.text() + "'";
             detail = "Ожидалось " + expected(state, token.type()) + ", " + actual + ".";
         }
-        return new TranslationException(SYNTAX, token.line(), token.column(), detail);
+        // Каждый ещё не свёрнутый цикл оставляет в стеке свой токен WHILE.
+        long depth = stack.stream()
+                .filter(frame -> frame.value() instanceof Token t && t.type() == WHILE)
+                .count();
+        String reason = switch (state) {
+            case 8 -> {
+                if (depth > 1) yield "тело внутреннего while не является блоком";
+                if (token.type() == WHILE) yield "тело внешнего while не является блоком";
+                yield "тело без фигурных скобок";
+            }
+            case 6 -> "отсутствует оператор сравнения";
+            case 9, 10, 11, 12, 13 -> depth > 1
+                    ? "неполное условие внутреннего цикла" : "отсутствует правая часть сравнения";
+            case 16 -> token.type() == RBRACE ? "пустое тело цикла" : detail;
+            default -> token.type() == EOF && depth > 0 && table.action(state, RBRACE) != null
+                    ? (depth == 1 ? "не закрыт внешний блок" : "не закрыт внутренний блок")
+                    : detail;
+        };
+        return new TranslationException(SYNTAX, token.line(), token.column(), detail, reason);
     }
 
     private String expected(int state, TokenType actual) {

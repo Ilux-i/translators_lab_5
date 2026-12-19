@@ -1,7 +1,5 @@
 package ru.smirnov.translator.parser;
 
-import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 import ru.smirnov.translator.lexer.TokenType;
 
 import java.io.IOException;
@@ -10,19 +8,18 @@ import java.util.Map;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-@Component
-class SlrTable {
-    record Rule(String left, int length) {}
+public class SlrTable {
+    record Rule(String left, String right, int length) {}
 
     private final Map<Integer, Rule> rules = new HashMap<>();
     private final Map<Integer, Map<String, String>> rows = new HashMap<>();
 
-    SlrTable() throws IOException {
+    public SlrTable() throws IOException {
         // Сохраняем нумерацию правил и состояний из лабораторной № 4.
         for (String line : lines("grammar.txt")) {
             String[] parts = line.split(": | ::= ");
             int length = parts[2].equals("ε") ? 0 : parts[2].split(" ").length;
-            rules.put(Integer.parseInt(parts[0]), new Rule(parts[1], length));
+            rules.put(Integer.parseInt(parts[0]), new Rule(parts[1], parts[2], length));
         }
         for (String line : lines("slr-table.txt")) {
             String[] parts = line.split(": ");
@@ -39,7 +36,12 @@ class SlrTable {
     }
 
     private String[] lines(String file) throws IOException {
-        return new ClassPathResource(file).getContentAsString(UTF_8).split("\\R");
+        try (var input = SlrTable.class.getResourceAsStream("/" + file)) {
+            if (input == null) {
+                throw new IOException("Ресурс '" + file + "' не найден.");
+            }
+            return new String(input.readAllBytes(), UTF_8).split("\\R");
+        }
     }
 
     Rule rule(int number) {
