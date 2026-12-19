@@ -1,12 +1,10 @@
 # Лабораторная № 5. Транслятор языка варианта 51
 
-Консольное приложение на Java 21 и Spring Boot для языка с вложенными циклами `while`, инкрементом и выводом значений переменных.
-
-**Текущее состояние.** Приложение читает программу из терминала или файла и проверяет, что ввод не пуст. Для непустой программы оно выводит в `stderr` сообщение «Лексический анализ пока не реализован» и завершается с кодом `2`. Лексер, парсер, семантический анализатор и интерпретатор пока содержат заглушки.
+Консольное приложение на Java 21 проверяет программу, строит абстрактное синтаксическое дерево (AST) и проверяет правила инициализации переменных. Циклы и операторы `print` не выполняются. Даже для бесконечного цикла разбор завершается после проверки исходного текста.
 
 ## Сборка и запуск
 
-Команды выполняются из корня репозитория. Для локальной сборки нужны JDK 21 и Maven. Команда `mvn package` запускает тесты и собирает исполняемый файл `target/translator.jar`.
+Для локальной сборки нужны JDK 21 и Maven. Выполните команды из корня проекта.
 
 ```sh
 mvn package
@@ -18,7 +16,7 @@ mvn package
 java -jar target/translator.jar
 ```
 
-Введите программу целиком. Можно вставить содержимое [basic.src](tests/cases/basic.src).
+Введите программу целиком.
 
 ```text
 while(a{0}<3){
@@ -37,121 +35,114 @@ while(a{0}<3){
 java -jar target/translator.jar tests/cases/basic.src
 ```
 
-В обоих режимах приложение направляет результат в `stdout`, а диагностику в `stderr`.
+Оба способа запуска для этого примера дают одну строку.
 
-| Код завершения | Значение |
+```text
+0 — Программа корректна.
+```
+
+## Коды результата
+
+Первая цифра совпадает с кодом завершения процесса. При успехе сообщение идёт в `stdout`, при ошибке — в `stderr`. Для ошибок в исходном тексте приложение указывает строку и столбец, считая с единицы.
+
+| Код | Значение |
 | --- | --- |
-| `0` | Программа успешно обработана |
-| `1` | Пустой ввод, ошибка чтения или неверное число аргументов |
-| `2` | Обработка дошла до этапа, который ещё не реализован |
+| 0 | Программа корректна |
+| 1 | Пустой ввод, неверные аргументы или ошибка чтения либо записи |
+| 2 | Лексическая ошибка, например недопустимый символ |
+| 3 | Синтаксическая ошибка, например пропущенная скобка или точка с запятой |
+| 4 | Семантическая ошибка при инициализации переменной |
+
+В [missing-semicolon.src](tests/cases/missing-semicolon.src) после `print(x)` пропущена точка с запятой. Парсер обнаруживает ошибку на следующем токене `x`.
+
+```text
+3 — Синтаксическая ошибка (строка 3, столбец 5). Ожидалось ';', получено 'x'.
+```
 
 ## Входной язык
 
-Программа состоит из одного внешнего цикла `while`. Перед каждой итерацией проверяется условие. Если оно сразу ложно, тело не выполняется и вывод пуст. В фигурных скобках должен быть хотя бы один оператор.
+Программа состоит из одного цикла `while` с непустым телом в фигурных скобках. Внутри разрешены вложенные циклы, вывод значения переменной `print(a);` и инкремент `a++;`. В условии слева стоит переменная, справа — переменная или целое число.
 
-- При первом появлении переменной запись `a{5}` задаёт ей значение `5`. Без инициализатора начальное значение равно `0`. Повторная явная инициализация запрещена.
-- Оператор `a++;` увеличивает значение на единицу. Если первое появление переменной записано как `b{2}++;`, после инкремента её значение равно `3`.
-- Оператор `print(a);` выводит текущее значение переменной и перевод строки.
-- Вложенные циклы используют общие переменные. Значение, изменённое во внутреннем цикле, сохраняется при следующей итерации внешнего.
+Все уровни вложенности используют общие имена. Запись `a{5}` задаёт начальное значение при первом появлении имени в тексте. Без инициализатора начальное значение равно нулю. Допустимы `b{2}++;` и `print(c{3});`, если `b` и `c` встречаются впервые. Повторная явная инициализация запрещена.
 
-### Грамматика в EBNF
+Имена `VAR` соответствуют выражению `[a-zA-Z_][a-zA-Z0-9_]*`, числа `INT` — `0|[1-9][0-9]*`. Слова `while` и `print` зарезервированы. Пробелы, табуляции и переводы строк между токенами пропускаются.
 
-```ebnf
-Program    ::= While
-While      ::= "while" "(" Condition ")" "{" Stmt { Stmt } "}"
-Condition  ::= VarOperand CmpOp Operand
-VarOperand ::= VAR [ "{" INT "}" ]
-Operand    ::= VarOperand | INT
-CmpOp      ::= "<" | ">" | "!=" | "<="
-Stmt       ::= Print | Increment | While
-Print      ::= "print" "(" VarOperand ")" ";"
-Increment  ::= VarOperand "++" ";"
+### Грамматика
+
+Парсер загружает [расширенную грамматику](src/main/resources/grammar.txt) из лабораторной № 4. Правило 0 задаёт новый стартовый символ, а `ε` обозначает пустую цепочку.
+
+```text
+0: <S'> ::= <Program>
+1: <Program> ::= <While>
+2: <While> ::= WHILE LPAREN <Condition> RPAREN LBRACE <StmtList> RBRACE
+3: <Condition> ::= <VarOperand> <CmpOp> <Operand>
+4: <VarOperand> ::= VAR <InitOpt>
+5: <InitOpt> ::= LBRACE INT RBRACE
+6: <InitOpt> ::= ε
+7: <Operand> ::= <VarOperand>
+8: <Operand> ::= INT
+9: <CmpOp> ::= LT
+10: <CmpOp> ::= GT
+11: <CmpOp> ::= NE
+12: <CmpOp> ::= LE
+13: <StmtList> ::= <Stmt> <StmtListTail>
+14: <StmtListTail> ::= <Stmt> <StmtListTail>
+15: <StmtListTail> ::= ε
+16: <Stmt> ::= <Print>
+17: <Stmt> ::= <Inc>
+18: <Stmt> ::= <While>
+19: <Print> ::= PRINT LPAREN <VarOperand> RPAREN SEMI
+20: <Inc> ::= <VarOperand> INC SEMI
 ```
 
-Имена `VAR` соответствуют выражению `[a-zA-Z_][a-zA-Z0-9_]*`, целые числа `INT` — `0|[1-9][0-9]*`. Слова `while` и `print` зарезервированы. Пробелы, табуляции и переводы строк между токенами пропускаются.
+## Как работает SLR(1)-разбор
 
-## Как устроен транслятор
+1. [Лексер](src/main/java/ru/smirnov/translator/lexer/Lexer.java) выделяет токены и запоминает их позиции. Конец ввода `EOF` соответствует символу `$` в таблице.
+2. [Парсер](src/main/java/ru/smirnov/translator/parser/Parser.java) начинает с состояния `I0`. По состоянию на вершине стека и очередному токену он выбирает действие в [SLR-таблице](src/main/resources/slr-table.txt) из 39 состояний.
+3. [Семантический анализатор](src/main/java/ru/smirnov/translator/semantic/SemanticAnalyzer.java) обходит [дерево программы](src/main/java/ru/smirnov/translator/ast/Program.java) в порядке появления переменных и проверяет инициализацию.
 
-[CliRunner](src/main/java/ru/smirnov/translator/cli/CliRunner.java) получает исходный текст через `SourceReader` и передаёт его в [TranslatorService.translate](src/main/java/ru/smirnov/translator/TranslatorService.java). В сервисе задан порядок обработки программы.
-
-| Этап | Задача |
+| Запись в таблице | Действие парсера |
 | --- | --- |
-| [Lexer.tokenize](src/main/java/ru/smirnov/translator/lexer/Lexer.java) | Разбить текст на токены и запомнить строку и столбец каждого токена |
-| [Parser.parse](src/main/java/ru/smirnov/translator/parser/Parser.java) | Проверить синтаксис методом рекурсивного спуска и построить дерево программы |
-| [SemanticAnalyzer.validate](src/main/java/ru/smirnov/translator/semantic/SemanticAnalyzer.java) | Обойти дерево и проверить, что инициализатор встречается только при первом появлении имени |
-| [Interpreter.execute](src/main/java/ru/smirnov/translator/interpreter/Interpreter.java) | Выполнить операторы дерева и вернуть текст, который выводят вызовы `print` |
-
-### Дерево программы и выполнение
-
-[Program](src/main/java/ru/smirnov/translator/ast/Program.java) — корень абстрактного синтаксического дерева (AST). Правилу `Program ::= While` соответствует объявление `record Program(While loop)`. Узел `While` хранит условие и список операторов. Вложенный цикл входит в этот список наравне с `Print` и `Increment`.
-
-Для [basic.src](tests/cases/basic.src) дерево в упрощённой записи выглядит так.
-
-```text
-Program
-└── While
-    ├── Condition
-    │   ├── Variable(a, initializer=0)
-    │   ├── LT (<)
-    │   └── Literal(3)
-    └── body
-        ├── Print(Variable(a))
-        └── Increment(Variable(a))
-```
-
-Дерево хранит структуру программы. Текущие значения переменных во время выполнения ведёт интерпретатор. В этом примере он должен один раз задать `a = 0`, перед каждой итерацией проверить `a < 3`, вывести `a` и увеличить его на единицу. При `a = 3` цикл завершится.
-
-**Ожидаемый вывод после реализации интерпретатора**
-
-```text
-0
-1
-2
-```
-
-В задании формат результата трансляции не указан. В каркасе последним этапом выбрана интерпретация, поскольку примеры варианта 51 задают ожидаемый вывод программы.
+| `s3` | Сдвинуть токен в стек, перейти в состояние 3 и прочитать следующий токен |
+| `r5` | Свернуть правую часть правила 5 в `<InitOpt>`, построить узел и выполнить переход GOTO |
+| `<InitOpt>=14` | После свёртки в `<InitOpt>` из состояния 7 перейти в состояние 14 |
+| `acc` | Принять вход и передать дерево на семантическую проверку |
+| Нет действия | Сообщить о синтаксической ошибке в позиции текущего токена |
 
 ## Тесты и логи
-
-Весь набор запускается через Maven с использованием Spring Test и JUnit 5.
 
 ```sh
 mvn test
 ```
 
-[TranslatorIntegrationTest](src/test/java/ru/smirnov/translator/TranslatorIntegrationTest.java) поднимает контекст Spring через `@SpringBootTest`. Для первых трёх примеров параметризованный тест проверяет, что оба режима читают исходник без изменений и возвращают одинаковые `stdout`, `stderr` и код завершения. Отдельный тест проверяет пустой ввод.
+[Spring Test и JUnit 5](src/test/java/ru/smirnov/translator/TranslatorIntegrationTest.java) проверяют 10 программ в обоих режимах ввода. Ещё две проверки охватывают отсутствующий файл и лишние аргументы. Для каждой программы тест сравнивает код завершения и оба потока с ожидаемым результатом. В [tests/logs](tests/logs) сохраняется одна строка фактического ответа, а исходный текст доступен в [tests/cases](tests/cases).
 
-| Исходная программа | Содержание примера | Лог |
+| Исходная программа | Сценарий | Код и лог |
 | --- | --- | --- |
-| [basic.src](tests/cases/basic.src) | Простой цикл со счётчиком | [basic.log](tests/logs/basic.log) |
-| [nested.src](tests/cases/nested.src) | Вложенный цикл с сохранением значения `b` | [nested.log](tests/logs/nested.log) |
-| [initialization.src](tests/cases/initialization.src) | Инициализация перед инкрементом `b{2}++;` | [initialization.log](tests/logs/initialization.log) |
-| [empty.src](tests/cases/empty.src) | Пустой ввод. Ожидаются код `1`, пустой `stdout` и сообщение «Пустая программа» в `stderr` | [empty.log](tests/logs/empty.log) |
-
-При каждом запуске тесты перезаписывают логи в [tests/logs](tests/logs). В них сохраняются исходный текст и фактический результат запуска из файла. **Проверки двух режимов проходят и при одинаковой ошибке лексера.** Сравнение вывода циклов с ожидаемыми числами пока не реализовано.
+| [basic.src](tests/cases/basic.src) | Один цикл с `print` и `++` | [0 · basic.log](tests/logs/basic.log) |
+| [nested.src](tests/cases/nested.src) | Вложенные циклы и сравнение переменных | [0 · nested.log](tests/logs/nested.log) |
+| [initialization.src](tests/cases/initialization.src) | Инициализация перед `++` | [0 · initialization.log](tests/logs/initialization.log) |
+| [infinite-ne.src](tests/cases/infinite-ne.src) | Бесконечный цикл с корректным синтаксисом | [0 · infinite-ne.log](tests/logs/infinite-ne.log) |
+| [empty.src](tests/cases/empty.src) | Пустой ввод | [1 · empty.log](tests/logs/empty.log) |
+| [lexical-error.src](tests/cases/lexical-error.src) | Символ `@` | [2 · lexical-error.log](tests/logs/lexical-error.log) |
+| [missing-semicolon.src](tests/cases/missing-semicolon.src) | Пропущена `;` после `print` | [3 · missing-semicolon.log](tests/logs/missing-semicolon.log) |
+| [empty-body.src](tests/cases/empty-body.src) | Пустой блок | [3 · empty-body.log](tests/logs/empty-body.log) |
+| [unclosed-block.src](tests/cases/unclosed-block.src) | Отсутствует закрывающая скобка блока | [3 · unclosed-block.log](tests/logs/unclosed-block.log) |
+| [duplicate-init.src](tests/cases/duplicate-init.src) | Повторная инициализация | [4 · duplicate-init.log](tests/logs/duplicate-init.log) |
 
 ## Docker
 
-[Dockerfile](Dockerfile) позволяет собрать отдельные образы для приложения и тестов.
-
-### Сборка и запуск приложения
+Сборка образа, интерактивный ввод и запуск с файлом из образа
 
 ```sh
 docker build -t translator-lab5 .
 docker run --rm -i translator-lab5
-```
-
-Для файлового режима можно использовать любой пример из каталога `tests/cases`, который входит в образ.
-
-```sh
 docker run --rm translator-lab5 tests/cases/basic.src
 ```
 
-### Запуск тестов в контейнере
-
-На macOS и Linux подключите каталог логов проекта, чтобы файлы сохранились после удаления контейнера.
+Тестовый образ загружает зависимости при сборке. Повторный запуск тестов работает без сети. На macOS и Linux подключите каталог логов, чтобы сохранить результаты на компьютере.
 
 ```sh
 docker build --target tests -t translator-lab5-tests .
-docker run --rm -v "$PWD/tests/logs:/app/tests/logs" translator-lab5-tests
+docker run --rm --network none -v "$PWD/tests/logs:/app/tests/logs" translator-lab5-tests
 ```

@@ -3,13 +3,11 @@ WORKDIR /app
 COPY pom.xml .
 COPY src src
 COPY tests/cases tests/cases
-CMD ["mvn", "-B", "test"]
-
-FROM tests AS build
-RUN mvn -B -DskipTests package
+RUN mvn -B -ntp -Dmaven.repo.local=/app/.m2 package
+CMD ["mvn", "-o", "-B", "-ntp", "-Dmaven.repo.local=/app/.m2", "test"]
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY --from=build /app/target/translator.jar .
+COPY --from=tests /app/target/translator.jar .
 COPY tests/cases tests/cases
 ENTRYPOINT ["java", "-jar", "translator.jar"]

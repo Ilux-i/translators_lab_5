@@ -1,5 +1,5 @@
-while(a{0}<3){
-    while(b{0}<3){
+while(a{0}<=limit{2}){
+    while(limit>b){
         print(b);
         b++;
     }
